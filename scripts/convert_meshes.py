@@ -29,11 +29,16 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
+sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from mesh_tools import MeshError, load_stl, mesh_stats, write_obj  # noqa: E402
+from rm75_drake.paths import upstream_stl_dir  # noqa: E402
 
 #: 上游提取目录（由 scripts/extract_upstream_assets.py 物化）。
-DEFAULT_SRC = REPO_ROOT / "third_party" / ".work" / "rm75b" / "RM75" / "urdf" / "RM75-B" / "meshes"
+#:
+#: 真相源 = :data:`rm75_drake.paths.upstream_stl_dir`（与解包脚本的 dest + 前缀同源，
+#: 杜绝「解包产物目录」与「转换源目录」两处各写一份字面量而悄悄错位）。
+DEFAULT_SRC = upstream_stl_dir
 #: 派生网格输出目录（.gitignore 已排除 models/**/meshes/）。
 DEFAULT_DST = REPO_ROOT / "models" / "rm75_drake" / "meshes"
 

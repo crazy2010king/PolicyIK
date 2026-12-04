@@ -66,6 +66,18 @@ def run_tool(*args, cwd=None):
     )
 
 
+def _git_ignored(relative_path: str) -> bool:
+    """该路径是否被 .gitignore 忽略（行为级判定，不靠读规则文本）。"""
+    proc = subprocess.run(
+        ["git", "check-ignore", "-q", "--no-index", relative_path],
+        cwd=str(REPO_ROOT),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    return proc.returncode == 0
+
+
 # ── versions.lock ↔ MANIFEST 一致性 ───────────────────────────────────────
 def test_upstream_commits_are_40_hex(lock):
     upstream = lock["upstream"]
@@ -269,7 +281,12 @@ def test_tool_help_mentions_verify_and_ref():
     assert "--ref" in proc.stdout
 
 
-def test_gitignore_excludes_archives_and_meshes():
+def test_gitignore_excludes_rm_models_archives_but_vendors_gripper_metadata():
+    """归档默认不入 git；但 **可再分发** 的 two_finger_gripper 元数据归档必须入库。
+
+    M002-S00：two_finger_gripper 上游仓库 404（Repository not found），
+    它是唯一能保留的离线镜像途径；rm_models（官方网格、许可未明示）仍禁止入库。
+    """
     gi = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
     # 只看真正的忽略规则（注释行不算）
     rules = {
@@ -277,11 +294,36 @@ def test_gitignore_excludes_archives_and_meshes():
         for ln in gi.splitlines()
         if ln.strip() and not ln.strip().startswith("#")
     }
-    assert "third_party/archives/" in rules
+    assert "third_party/archives/*" in rules
+    assert "!third_party/archives/two_finger_gripper-*.tar.gz" in rules
     assert "models/**/meshes/" in rules
     # 清单必须入 git（不能被忽略）
     assert "third_party/MANIFEST.yaml" not in rules
     assert "third_party/" not in rules
+
+    # 行为级断言（比读规则更硬）：rm_models 归档被忽略、夹爪元数据归档不被忽略
+    assert _git_ignored("third_party/archives/rm_models-cff49bb40f5e.tar.gz")
+    assert not _git_ignored(
+        "third_party/archives/two_finger_gripper-91f587b1d4ef-metadata.tar.gz"
+    )
+
+
+def test_vendored_gripper_archive_is_tracked_in_git():
+    """已 vendored 的夹爪元数据归档必须真的在 git 索引里（离线镜像存在性）。"""
+    import subprocess as sp
+
+    proc = sp.run(
+        ["git", "ls-files", "--error-unmatch",
+         "third_party/archives/two_finger_gripper-91f587b1d4ef-metadata.tar.gz"],
+        cwd=str(REPO_ROOT),
+        stdout=sp.PIPE,
+        stderr=sp.PIPE,
+        text=True,
+    )
+    assert proc.returncode == 0, (
+        "夹爪元数据归档未入库（git ls-files 失败）："
+        f"{proc.stdout}\n{proc.stderr}"
+    )
 
 
 def test_manifest_yaml_is_in_git_tracked_scope():
@@ -289,8 +331,8 @@ def test_manifest_yaml_is_in_git_tracked_scope():
     assert MANIFEST_PATH.exists()
     data = yaml.safe_load(MANIFEST_PATH.read_text(encoding="utf-8"))
     assert data["assets"]
-    # 归档本体本身不入 git
-    assert "third_party/archives/" in (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+    # 归档本体默认不入 git（可再分发的夹爪元数据归档除外）
+    assert "third_party/archives/*" in (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
 
 
 def test_archive_sha256_matches_actual_file_when_present(manifest_assets):
@@ -354,3 +396,132 @@ def test_resolve_blob_sizes_fails_loudly_on_missing_blob(tmp_path):
     missing = "0" * 40
     with pytest.raises(SystemExit):
         fu.resolve_blob_sizes(repo, [missing], retries=1)
+
+
+# ── 上游不可达时的回退（M002-S00）────────────────────────────────────────
+def _write_temp_lock(tmp_path: Path, *, redistributable: bool) -> tuple[Path, Path, Path]:
+    """构造一套临时 lock/licenses/archives，返回 (lock, licenses, archives)。"""
+    import yaml
+
+    archives = tmp_path / "archives"
+    archives.mkdir(parents=True, exist_ok=True)
+    payload = b"fake metadata archive\n"
+    archive = archives / "demo-0123456789ab-metadata.tar.gz"
+    archive.write_bytes(payload)
+    sha = hashlib.sha256(payload).hexdigest()
+
+    lock = {
+        "schema_version": 1,
+        "project": "rm75_drake",
+        "upstream": {
+            "demo": {
+                # 故意指向不存在的本地路径 ⇒ 上游不可达（模拟 404）
+                "repo": str(tmp_path / "no-such-repo.git"),
+                "ref": "main",
+                "commit": "0123456789abcdef0123456789abcdef01234567",
+                "subset": "metadata-only",
+                "archive": {
+                    "filename": archive.name,
+                    "sha256": sha,
+                    "file_count": 1,
+                    "total_bytes": len(payload),
+                },
+            }
+        },
+    }
+    licenses = {
+        "schema_version": 1,
+        "entries": [
+            {
+                "name": "demo",
+                "version": "commit 0123456789abcdef0123456789abcdef01234567",
+                "license": "MIT",
+                "source": "https://example.invalid/demo",
+                "redistributable": bool(redistributable),
+            }
+        ],
+    }
+    lock_path = tmp_path / "versions.lock"
+    lic_path = tmp_path / "licenses.yaml"
+    lock_path.write_text(yaml.safe_dump(lock, allow_unicode=True, sort_keys=False), "utf-8")
+    lic_path.write_text(yaml.safe_dump(licenses, allow_unicode=True, sort_keys=False), "utf-8")
+    return lock_path, lic_path, archives
+
+
+def test_vendored_fallback_returns_entry_when_locked_archive_present(tmp_path):
+    """上游不可达 + 资产可再分发 ⇒ 回退到已 vendored 归档（逐字节校验通过）。"""
+    fu = _load_tool_module()
+    lock_path, lic_path, archives = _write_temp_lock(tmp_path, redistributable=True)
+    lock = fu.load_yaml(lock_path)
+    asset = fu.collect_assets(lock, fu.load_yaml(lic_path), None, None)[0]
+    entry = fu.vendored_fallback(asset, fu._lock_asset_spec(lock, "demo"), archives)
+    assert entry is not None, "可再分发资产应能回退到 vendored 归档"
+    assert entry["source"] == "vendored"
+    assert entry["sha256"] == fu.sha256_file(archives / entry["archive"])
+    assert entry["commit"] == lock["upstream"]["demo"]["commit"]
+
+
+def test_vendored_fallback_rejects_sha_mismatch(tmp_path):
+    """vendored 归档字节与锁定版本不符 ⇒ 不得回退（宁可报不可重建）。"""
+    fu = _load_tool_module()
+    lock_path, lic_path, archives = _write_temp_lock(tmp_path, redistributable=True)
+    lock = fu.load_yaml(lock_path)
+    asset = fu.collect_assets(lock, fu.load_yaml(lic_path), None, None)[0]
+    (archives / "demo-0123456789ab-metadata.tar.gz").write_bytes(b"tampered\n")
+    assert fu.vendored_fallback(asset, fu._lock_asset_spec(lock, "demo"), archives) is None
+
+
+def test_vendored_fallback_refused_for_non_redistributable_asset(tmp_path):
+    """许可未明示（rm_models 同类）⇒ 禁止 vendored 回退。"""
+    fu = _load_tool_module()
+    lock_path, lic_path, archives = _write_temp_lock(tmp_path, redistributable=False)
+    lock = fu.load_yaml(lock_path)
+    asset = fu.collect_assets(lock, fu.load_yaml(lic_path), None, None)[0]
+    assert fu.vendored_fallback(asset, fu._lock_asset_spec(lock, "demo"), archives) is None
+
+
+def test_fetch_falls_back_to_vendored_when_upstream_unreachable(tmp_path):
+    """端到端：上游 404 ⇒ 回退成功 ⇒ 退出码 0 且状态行写明 vendored。"""
+    lock_path, lic_path, archives = _write_temp_lock(tmp_path, redistributable=True)
+    manifest = tmp_path / "MANIFEST.yaml"
+    proc = run_tool(
+        "--lock", str(lock_path),
+        "--licenses", str(lic_path),
+        "--manifest", str(manifest),
+        "--archive-dir", str(archives),
+        "--workdir", str(tmp_path / "work"),
+        "--no-lock-update",
+    )
+    assert proc.returncode == 0, f"回退应成功：\n{proc.stdout}\n{proc.stderr}"
+    assert "vendored" in proc.stdout
+    assert "状态汇总" in proc.stdout
+    assert manifest.exists(), "回退成功后仍应写出清单"
+
+
+def test_fetch_reports_unrebuildable_when_no_vendored_allowed(tmp_path):
+    """上游不可达且资产不可再分发 ⇒ unrebuildable + 非零退出（不得假装成功）。"""
+    lock_path, lic_path, archives = _write_temp_lock(tmp_path, redistributable=False)
+    manifest = tmp_path / "MANIFEST.yaml"
+    proc = run_tool(
+        "--lock", str(lock_path),
+        "--licenses", str(lic_path),
+        "--manifest", str(manifest),
+        "--archive-dir", str(archives),
+        "--workdir", str(tmp_path / "work"),
+        "--no-lock-update",
+    )
+    assert proc.returncode != 0, "不可重建必须非零退出"
+    assert "unrebuildable" in (proc.stdout + proc.stderr)
+    assert not manifest.exists(), "资产不完整时不得覆盖已入库清单"
+
+
+def test_mirror_argument_overrides_repo(tmp_path):
+    """--mirror 资产名=地址 覆盖 versions.lock 里的 repo（上游被删时的镜像途径）。"""
+    fu = _load_tool_module()
+    mirrors = fu.parse_mirrors(["demo=https://mirror.invalid/demo.git"])
+    assert mirrors == {"demo": "https://mirror.invalid/demo.git"}
+    lock_path, lic_path, _archives = _write_temp_lock(tmp_path, redistributable=True)
+    lock = fu.load_yaml(lock_path)
+    asset = fu.collect_assets(lock, fu.load_yaml(lic_path), None, None, mirrors)[0]
+    assert asset["repo"] == "https://mirror.invalid/demo.git"
+    assert asset["upstream_repo"] != asset["repo"]

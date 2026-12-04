@@ -21,7 +21,20 @@
   --verify       按 MANIFEST 重算 sha256 比对；缺失/不匹配即非零退出
   --list-remote  只做 git ls-remote（打印各资产 ref → commit）
 
-退出码：0 成功；1 校验失败/归档缺失；2 环境或参数错误（git 缺失、远端不可达等）。
+上游不可达时的回退（M002-S00）
+------------------------------
+上游仓库可能被删除/转私有（实测：two_finger_gripper 的上游仓库返回 404
+「Repository not found」）。此时本工具**不静默跳过**，而是按资产逐条给出状态：
+
+  * ``redistributable: true``（two_finger_gripper，OpenAtom OHL 1.0）
+    → 回退到**已 vendored 的归档**（随仓库入库的离线镜像），
+      并按 versions.lock 的 sha256 **逐字节校验**；校验通过才算「可重建」；
+  * ``redistributable: false``（rm_models，官方网格许可未明示）
+    → **禁止** vendored 进 git ⇒ 无回退 ⇒ 该资产记为 ``unrebuildable``，
+      退出码非零（不得把「抓不到」写成「成功」）。
+
+退出码：0 成功；1 校验失败/归档缺失/存在 unrebuildable 资产；2 环境或参数错误
+（git 缺失、参数非法等）。
 """
 
 from __future__ import annotations
@@ -121,8 +134,9 @@ def dump_yaml(path: Path, data: dict) -> None:
     header = (
         "# third_party/MANIFEST.yaml —— 上游资产离线归档清单（由 tools/fetch_upstream.py 生成）\n"
         "#\n"
-        "# 入 git 的只有这份清单（commit + sha256）。归档本体在 third_party/archives/ 下，\n"
-        "# 因上游许可（rm_models 未明示 / 官方网格）限制再分发，已被 .gitignore 排除。\n"
+        "# 入 git 的是这份清单（commit + sha256）+ **可再分发**资产的元数据归档\n"
+        "# （two_finger_gripper：OpenAtom OHL 1.0，上游已 404 ⇒ 它是唯一的离线镜像）。\n"
+        "# rm_models 归档（官方网格，许可未明示）仍被 .gitignore 排除。\n"
         "# 复现：`python3 tools/fetch_upstream.py`；校验：`python3 tools/fetch_upstream.py --verify`\n"
         "#\n"
         "# 字段：name / repo / ref / commit / subset / mode / license / redistributable /\n"
@@ -140,7 +154,8 @@ def _norm_license_key(name: str) -> str:
 
 
 def collect_assets(lock: dict, licenses: dict, ref_override: str | None,
-                   only: list[str] | None) -> list[dict]:
+                   only: list[str] | None,
+                   mirrors: dict[str, str] | None = None) -> list[dict]:
     upstream = lock.get("upstream")
     if not isinstance(upstream, dict) or not upstream:
         die("versions.lock:upstream 缺失或为空，无法锁定上游资产")
@@ -161,10 +176,13 @@ def collect_assets(lock: dict, licenses: dict, ref_override: str | None,
             die(f"versions.lock:upstream.{name} 缺少 repo/subset")
         ref = ref_override or spec.get("ref") or "main"
         lic = lic_by_name.get(_norm_license_key(name)) or {}
+        mirror = (mirrors or {}).get(name)
         assets.append(
             {
                 "name": name,
-                "repo": str(repo),
+                "repo": str(mirror or repo),
+                "upstream_repo": str(repo),
+                "mirrored": bool(mirror),
                 "ref": str(ref),
                 "commit": str(spec.get("commit") or ""),
                 "subset": str(subset),
@@ -177,6 +195,72 @@ def collect_assets(lock: dict, licenses: dict, ref_override: str | None,
     if not assets:
         die("没有可处理的资产（--asset 过滤后为空）")
     return assets
+
+
+def _lock_asset_spec(lock: dict, name: str) -> dict:
+    """返回 versions.lock:upstream.<name> 段（不存在时返回空 dict）。"""
+    spec = (lock.get("upstream") or {}).get(name)
+    return spec if isinstance(spec, dict) else {}
+
+
+def vendored_fallback(asset: dict, lock_spec: dict, archive_dir: Path) -> dict | None:
+    """上游不可达时的回退：复用**已 vendored**（允许再分发）的归档。
+
+    规则（唯一真相源 = licenses/registry.yaml 的 ``redistributable``）：
+
+    * ``redistributable: false``（rm_models：官方网格许可未明示）
+      ⇒ 归档**不得** vendored 进 git ⇒ 没有回退 ⇒ 资产不可重建；
+    * ``redistributable: true``（two_finger_gripper：OpenAtom OHL 1.0）
+      ⇒ 允许把**元数据级**归档 vendored 进 git 作为离线镜像；
+      上游 404 时直接复用它，且**必须**按 versions.lock 的 sha256 逐字节校验，
+      不一致 ⇒ 视为不可重建（绝不静默通过）。
+
+    返回可写进清单的条目；不可回退时返回 ``None``。
+    """
+    if not asset.get("redistributable"):
+        return None
+    arch = lock_spec.get("archive")
+    arch = arch if isinstance(arch, dict) else {}
+    filename = str(arch.get("filename") or "")
+    expected = str(arch.get("sha256") or "")
+    if not filename or not expected:
+        print(
+            f"[fetch_upstream][ERROR] {asset['name']}: versions.lock:upstream."
+            f"{asset['name']}.archive 缺 filename/sha256，无法校验 vendored 归档",
+            file=sys.stderr,
+        )
+        return None
+    path = Path(archive_dir) / filename
+    if not path.is_file():
+        print(
+            f"[fetch_upstream][ERROR] {asset['name']}: vendored 归档缺失 {path}",
+            file=sys.stderr,
+        )
+        return None
+    actual = sha256_file(path)
+    if actual != expected:
+        print(
+            f"[fetch_upstream][ERROR] {asset['name']}: vendored 归档 sha256 不符\n"
+            f"  期望(expected)={expected}\n  实测(actual)  ={actual}",
+            file=sys.stderr,
+        )
+        return None
+    return {
+        "name": asset["name"],
+        "repo": asset.get("upstream_repo") or asset["repo"],
+        "ref": asset["ref"],
+        "commit": str(lock_spec.get("commit") or asset.get("commit") or ""),
+        "subset": asset["subset"],
+        "mode": asset["mode"],
+        "license": asset["license"],
+        "redistributable": True,
+        "archive": filename,
+        "sha256": actual,
+        "file_count": int(arch.get("file_count") or 0),
+        "total_bytes": int(arch.get("total_bytes") or path.stat().st_size),
+        "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "source": "vendored",
+    }
 
 
 def resolve_commit(asset: dict) -> str:
@@ -467,12 +551,65 @@ def update_lock(lock_path: Path, results: list[dict]) -> None:
 
 
 # ── fetch / verify ───────────────────────────────────────────────────────
+def fetch_asset_upstream(asset: dict, archive_dir: Path, workdir: Path) -> dict:
+    """从上游抓取并构建归档，返回可写进清单的条目。
+
+    失败时抛 ``SystemExit``（由 :func:`die` 抛出），调用方负责回退。
+    """
+    t0 = time.time()
+    log(f"{asset['name']}: 解析 ref={asset['ref']}")
+    commit = resolve_commit(asset)
+    log(f"{asset['name']}: commit={commit}")
+
+    repo_dir = clone_partial(asset, workdir)
+    ensure_commit(repo_dir, commit)
+    short = commit[:12]
+    if asset["mode"] == "subset":
+        filename = f"{asset['name']}-{short}.tar.gz"
+    else:
+        filename = f"{asset['name']}-{short}-metadata.tar.gz"
+    out_path = archive_dir / filename
+
+    if asset["mode"] == "subset":
+        file_count, total_bytes = build_subset_archive(
+            repo_dir, commit, asset["subset"], out_path
+        )
+    else:
+        file_count, total_bytes = build_metadata_archive(
+            repo_dir, commit, out_path
+        )
+    sha = sha256_file(out_path)
+    elapsed = time.time() - t0
+    log(
+        f"{asset['name']}: 归档 {filename} "
+        f"({file_count} 文件 / {total_bytes} B / sha256={sha[:12]}… / {elapsed:.1f}s)"
+    )
+
+    return {
+        "name": asset["name"],
+        "repo": asset.get("upstream_repo") or asset["repo"],
+        "ref": asset["ref"],
+        "commit": commit,
+        "subset": asset["subset"],
+        "mode": asset["mode"],
+        "license": asset["license"],
+        "redistributable": asset["redistributable"],
+        "archive": filename,
+        "sha256": sha,
+        "file_count": file_count,
+        "total_bytes": total_bytes,
+        "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "source": "upstream",
+    }
+
+
 def cmd_fetch(args) -> int:
     lock_path = Path(args.lock)
     licenses_path = Path(args.licenses)
     lock = load_yaml(lock_path)
     licenses = load_yaml(licenses_path) if licenses_path.exists() else {"entries": []}
-    assets = collect_assets(lock, licenses, args.ref, args.asset)
+    mirrors = parse_mirrors(args.mirror)
+    assets = collect_assets(lock, licenses, args.ref, args.asset, mirrors)
 
     if args.list_remote:
         for asset in assets:
@@ -484,68 +621,77 @@ def cmd_fetch(args) -> int:
     manifest_path = Path(args.manifest)
     workdir = Path(args.workdir)
 
-    results = []
+    results: list[dict] = []
+    fetched: list[dict] = []
+    unrebuildable: list[str] = []
     for asset in assets:
-        t0 = time.time()
-        log(f"{asset['name']}: 解析 ref={asset['ref']}")
-        commit = resolve_commit(asset)
-        log(f"{asset['name']}: commit={commit}")
-
-        repo_dir = clone_partial(asset, workdir)
-        ensure_commit(repo_dir, commit)
-        short = commit[:12]
-        if asset["mode"] == "subset":
-            filename = f"{asset['name']}-{short}.tar.gz"
-        else:
-            filename = f"{asset['name']}-{short}-metadata.tar.gz"
-        out_path = archive_dir / filename
-
-        if asset["mode"] == "subset":
-            file_count, total_bytes = build_subset_archive(
-                repo_dir, commit, asset["subset"], out_path
+        try:
+            result = fetch_asset_upstream(asset, archive_dir, workdir)
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else EXIT_ENV
+            print(
+                f"[fetch_upstream] {asset['name']}: 上游抓取失败（exit={code}）",
+                file=sys.stderr,
             )
-        else:
-            file_count, total_bytes = build_metadata_archive(
-                repo_dir, commit, out_path
+            fallback = vendored_fallback(
+                asset, _lock_asset_spec(lock, asset["name"]), archive_dir
             )
-        sha = sha256_file(out_path)
-        elapsed = time.time() - t0
-        log(
-            f"{asset['name']}: 归档 {filename} "
-            f"({file_count} 文件 / {total_bytes} B / sha256={sha[:12]}… / {elapsed:.1f}s)"
-        )
-
-        results.append(
-            {
-                "name": asset["name"],
-                "repo": asset["repo"],
-                "ref": asset["ref"],
-                "commit": commit,
-                "subset": asset["subset"],
-                "mode": asset["mode"],
-                "license": asset["license"],
-                "redistributable": asset["redistributable"],
-                "archive": filename,
-                "sha256": sha,
-                "file_count": file_count,
-                "total_bytes": total_bytes,
-                "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            }
-        )
+            if fallback is None:
+                print(
+                    f"[fetch_upstream][ERROR] {asset['name']}: unrebuildable —— "
+                    "上游不可达，且该资产不允许 vendored 回退"
+                    "（许可未明示 ⇒ 归档不得入库）",
+                    file=sys.stderr,
+                )
+                unrebuildable.append(asset["name"])
+                continue
+            print(
+                f"[fetch_upstream] {asset['name']}: 回退到已 vendored 归档 "
+                f"{fallback['archive']}（sha256 校验通过）"
+            )
+            results.append(fallback)
+            continue
+        results.append(result)
+        fetched.append(result)
 
     manifest = {
         "schema_version": 1,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "assets": results,
     }
-    dump_yaml(manifest_path, manifest)
-    log(f"已写清单 {rel_to_repo(manifest_path)}")
+    complete = not unrebuildable and len(results) == len(assets)
+    if complete:
+        dump_yaml(manifest_path, manifest)
+        log(f"已写清单 {rel_to_repo(manifest_path)}")
+    else:
+        partial = manifest_path.with_name(manifest_path.name.replace(".yaml", ".partial.yaml"))
+        dump_yaml(partial, manifest)
+        print(
+            f"[fetch_upstream][ERROR] 资产不完整（{len(results)}/{len(assets)}），"
+            f"**不覆盖**已入库清单 {rel_to_repo(manifest_path)}；"
+            f"本次部分清单写到 {rel_to_repo(partial)}",
+            file=sys.stderr,
+        )
 
-    if not args.no_lock_update:
-        update_lock(lock_path, results)
+    if fetched and not args.no_lock_update:
+        update_lock(lock_path, fetched)
         log(f"已回写 {rel_to_repo(lock_path)}:upstream.*.archive")
 
-    # 立即自校验
+    # 逐资产状态行（fetched / vendored / unrebuildable）
+    print("[fetch_upstream] 状态汇总：")
+    for asset in assets:
+        name = asset["name"]
+        entry = next((r for r in results if r["name"] == name), None)
+        status = "unrebuildable" if entry is None else str(entry.get("source", "upstream"))
+        print(f"  {name:<20}: {status}")
+
+    if unrebuildable:
+        print(
+            f"[fetch_upstream][ERROR] 不可重建资产：{', '.join(unrebuildable)}",
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
+
     ok = verify(manifest_path, archive_dir, lock_path, quiet=False)
     return EXIT_OK if ok else EXIT_FAIL
 
@@ -619,6 +765,25 @@ def cmd_verify(args) -> int:
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────
+def parse_mirrors(items: list[str] | None) -> dict[str, str]:
+    """解析 ``--mirror 资产名=地址`` 参数（可重复）。
+
+    用途：上游仓库被删除/转私有时，用镜像（本地 git 仓库路径或 URL）
+    拉取同一个 commit。地址会覆盖 versions.lock 里的 repo。
+    """
+    mirrors: dict[str, str] = {}
+    for item in items or []:
+        if "=" not in item:
+            die(f"--mirror 参数格式错误：{item!r}（应为 资产名=地址）")
+        name, url = item.split("=", 1)
+        name = name.strip()
+        url = url.strip()
+        if not name or not url:
+            die(f"--mirror 参数格式错误：{item!r}（应为 资产名=地址）")
+        mirrors[name] = url
+    return mirrors
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="fetch_upstream.py",
@@ -637,6 +802,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ref", default=None, help="覆盖 versions.lock 中的 ref（分支/标签/sha）")
     p.add_argument(
         "--asset", action="append", default=None, help="只处理指定资产（可重复）"
+    )
+    p.add_argument(
+        "--mirror",
+        action="append",
+        default=None,
+        help="上游不可达时使用的镜像地址（资产名=地址，可重复）",
     )
     p.add_argument("--lock", default=str(DEFAULT_LOCK), help="versions.lock 路径")
     p.add_argument("--licenses", default=str(DEFAULT_LICENSES), help="licenses/registry.yaml 路径")

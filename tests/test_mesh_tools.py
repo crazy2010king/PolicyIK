@@ -326,3 +326,49 @@ def test_no_forbidden_mesh_library_imports(relative_path):
     assert not (imported & banned), (
         f"{relative_path} 引入了未钉版的网格库：{sorted(imported & banned)}"
     )
+
+
+# ── 归档 → 解包 → 转换 的路径一致性（M002-S00）────────────────────────────
+def _load_script_module(name: str, filename: str):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_extract_and_convert_share_one_path_truth():
+    """解包产物目录与转换源目录必须同源（否则「抓到了却找不到 STL」）。"""
+    import rm75_drake.paths as paths
+
+    extract = _load_script_module("mm_extract", "scripts/extract_upstream_assets.py")
+    convert = _load_script_module("mm_convert", "scripts/convert_meshes.py")
+
+    assert extract.DEFAULT_DEST == paths.upstream_extract_dir
+    assert extract.RM75B_PREFIX == paths.upstream_rm75b_prefix
+    assert convert.DEFAULT_SRC == paths.upstream_stl_dir
+    # 转换源目录必须正好落在解包产物的 meshes 子目录下
+    assert convert.DEFAULT_SRC == extract.DEFAULT_DEST / extract.RM75B_PREFIX / "meshes"
+
+
+def test_convert_meshes_reports_missing_source_with_repair_hint(tmp_path):
+    """源目录缺失 → 退出码 2 + 明确指向解包脚本（不得静默通过）。"""
+    import subprocess
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "convert_meshes.py"),
+            "--src",
+            str(tmp_path / "no-such-dir"),
+        ],
+        cwd=str(REPO_ROOT),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 2, f"应退出码 2，实际 {proc.returncode}"
+    assert "STL 源目录不存在" in proc.stderr
+    assert "extract_upstream_assets.py" in proc.stderr

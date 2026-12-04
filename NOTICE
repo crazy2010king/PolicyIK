@@ -81,7 +81,7 @@
   - 许可：OpenAtom Open Hardware License 1.0
   - 来源：https://github.com/RealManRobot/Two-Finger-Gripper
   - 上游 commit：91f587b1d4efaab235f3d227ee614b28f35060c9（locked: true）
-  - 用途说明：官方两指夹爪硬件与协议参考（OpenAtom OHL 1.0，允许再分发，需保留许可与版权声明）。 仓库内只归档元数据清单与许可文件，不归档大体积二进制。
+  - 用途说明：官方两指夹爪硬件与协议参考（OpenAtom OHL 1.0，允许再分发，需保留许可与版权声明）。 仓库内只归档元数据清单与许可文件，不归档大体积二进制。 M002-S00：上游仓库已 404（Repository not found）⇒ 其**元数据级**归档 （third_party/archives/two_finger_gripper-*.tar.gz，约 60 KB）作为唯一可再分发的 离线镜像 vendored 进 git（sha256 由 versions.lock 钉死），使该资产在离线状态下 仍可按字节重建。
 - **tzdata** — 版本 2026.6
   - 许可：Apache-2.0
   - 来源：https://github.com/python/tzdata

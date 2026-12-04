@@ -1,13 +1,14 @@
 # third_party/MANIFEST.yaml —— 上游资产离线归档清单（由 tools/fetch_upstream.py 生成）
 #
-# 入 git 的只有这份清单（commit + sha256）。归档本体在 third_party/archives/ 下，
-# 因上游许可（rm_models 未明示 / 官方网格）限制再分发，已被 .gitignore 排除。
+# 入 git 的是这份清单（commit + sha256）+ **可再分发**资产的元数据归档
+# （two_finger_gripper：OpenAtom OHL 1.0，上游已 404 ⇒ 它是唯一的离线镜像）。
+# rm_models 归档（官方网格，许可未明示）仍被 .gitignore 排除。
 # 复现：`python3 tools/fetch_upstream.py`；校验：`python3 tools/fetch_upstream.py --verify`
 #
 # 字段：name / repo / ref / commit / subset / mode / license / redistributable /
 #       archive / sha256 / file_count / total_bytes / fetched_at
 schema_version: 1
-generated_at: 2026-11-17T08:44:39+0800
+generated_at: 2026-12-04T16:29:05+0800
 assets:
 - name: rm_models
   repo: https://github.com/RealManRobot/rm_models
@@ -21,7 +22,8 @@ assets:
   sha256: fb7ab533ce42a146d676e95a58d115e2695909fe325e403bddc8f84313eb202b
   file_count: 17
   total_bytes: 3312746
-  fetched_at: 2026-11-17T08:35:36+0800
+  fetched_at: 2026-12-04T16:28:59+0800
+  source: upstream
 - name: two_finger_gripper
   repo: https://github.com/RealManRobot/Two-Finger-Gripper
   ref: main
@@ -34,4 +36,5 @@ assets:
   sha256: 975b5474afbac9de17bf2ea2601d6eacd0267ecdc54c0f46640115ac64d154a5
   file_count: 480
   total_bytes: 60747
-  fetched_at: 2026-11-17T08:44:39+0800
+  fetched_at: 2026-12-04T16:29:05+0800
+  source: vendored

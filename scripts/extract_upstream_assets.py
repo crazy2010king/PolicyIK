@@ -29,11 +29,16 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from rm75_drake.paths import third_party_dir, versions_lock_path  # noqa: E402
+from rm75_drake.paths import (  # noqa: E402
+    third_party_dir,
+    upstream_extract_dir,
+    upstream_rm75b_prefix,
+    versions_lock_path,
+)
 
-DEFAULT_DEST = third_party_dir / ".work" / "rm75b"
+DEFAULT_DEST = upstream_extract_dir
 #: 归档内需要解出的子集前缀（与 versions.lock 的 subset 一致）。
-RM75B_PREFIX = "RM75/urdf/RM75-B/"
+RM75B_PREFIX = upstream_rm75b_prefix
 
 
 def sha256_file(path: Path) -> str:

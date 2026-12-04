@@ -104,6 +104,16 @@ vendor_dir = REPO_ROOT / "vendor"
 #: 上游资产归档目录（归档文件不入 git，清单入 git）。
 third_party_dir = REPO_ROOT / "third_party"
 
+#: 上游资产**解包**目标目录（scripts/extract_upstream_assets.py 的默认 dest）。
+#: 与 :data:`third_party_dir` 分开：归档是 tar.gz，解包产物是目录树。
+upstream_extract_dir = third_party_dir / ".work" / "rm75b"
+
+#: RM75-B 子集在归档内的路径前缀（与 versions.lock:upstream.rm_models.subset 一致）。
+upstream_rm75b_prefix = "RM75/urdf/RM75-B/"
+
+#: 官方 STL 网格目录（解包产物）——scripts/convert_meshes.py 的默认源。
+upstream_stl_dir = upstream_extract_dir / "RM75" / "urdf" / "RM75-B" / "meshes"
+
 #: 唯一版本真相源。
 versions_lock_path = REPO_ROOT / "versions.lock"
 
