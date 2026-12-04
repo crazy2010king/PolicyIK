@@ -34,6 +34,7 @@
 | 15 | `rm75-b-current-calibration-2026-11-20.json` | **R015**（标定链） | 电流阈值标定 `status=ok`、`calibrated=true`、逐轴 `[6379.5, 3240.0, 1762.5, 2133.0, 600.0, 718.5, 600.0]` mA | `python3 scripts/calibrate_currents.py --device-config devices/rm75_b_192_168_1_18.yaml --json` |
 | 16 | `rm75-b-evidence-summary-2026-11-20.json` | 汇总口径 | `{"L8": {"exec_exit_code": 0, "tcp_tracking_error_mm": 2.6619684756546693}}` | — |
 | 17 | `rm75-b-soak-8h-failed-2026-11-20.json` | **失败记录**（8 h 长稳未达标） | 8 h × 100 Hz：ticks/commands_sent 均 2 880 000，但抖动直方图 `dropped=879 999`、P99.9 **9.9276 ms**（阈值 0.5）、max 35 833 ms ⇒ `status=failed`（SDK 发送阻塞，与提交 `4cfab73` 的超时保护同根因）；`forbidden_call_count=0`。**只能作失败证据与缺陷溯源，不得当作达标证据** | `python3 scripts/long_run.py --duration-s 28800 --hz 100 --json` |
+| 18 | `s00-udp-separability.md` | M002-S00 前提 **P-03**（双臂 UDP 帧归属可分性） | 探针 `scripts/probe_udp_dual_arm.py` 的判据与结论口径（`separable_by_port` / `requires_process_per_arm` / `inconclusive`）；**当前状态 NEEDS-FIELD（现场未执行）**，离线分类内核三分支已由单测覆盖 | `python3 -m pytest -q tests/test_udp_dual_arm_probe.py` |
 
 机器可读产物（与 `S02-rerun.md` 配套）：`s02-rerun.json`
 （`schema_version=1`，`generator=scripts/collect_evidence.py`，逐项命令 / 退出码 / 耗时 / 摘要）。
@@ -87,5 +88,8 @@ python3 -m pytest -q tests/test_evidence_docs.py
 3. **真机未验证**：真机物理指标（抓放成功率、夹持误差、共持漂移、感知延迟等）一律标注为
    未验证，逐条列在各自的 `UNVERIFIED_*_METRICS` 唯一真相源中。
 4. **归档不入 git**：上游归档实体受许可限制不随仓库分发，仓库内只保留指纹与复现配方。
+   （M002-S00 起**例外**：`two_finger_gripper` 的**元数据级**归档按 OpenAtom OHL 1.0
+   允许再分发，已 vendored 入库作离线镜像——它的上游仓库已 404。）
+   `rm_models` 归档（官方网格，许可未明示）**仍不入库**。
 5. **证据口径回退守卫**：`tests/test_evidence_docs.py` 守护「6 条需求的 Proof 必须存在且可复算」
    与「README 索引必须覆盖本目录全部文档」两条口径。

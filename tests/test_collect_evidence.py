@@ -337,3 +337,52 @@ def test_module_has_no_syntax_error_and_is_executable():
 
     py_compile.compile(str(SCRIPT_PATH), doraise=True)
     assert os.access(SCRIPT_PATH, os.R_OK)
+
+
+# ── prereq 组（M002-S00-T04）─────────────────────────────────────────────
+def test_prereq_group_exists_with_two_offline_checks():
+    """S00 前提组必须存在，且只含**离线可判**的两项检查。"""
+    prereq = collect_evidence.select_checks("prereq")
+    ids = {c.id for c in prereq}
+    assert ids == {"prereq-archive", "prereq-udp-probe-contract"}
+    assert all(c.group == "prereq" for c in prereq)
+
+
+def test_prereq_checks_do_not_change_existing_check_semantics():
+    """既有 9 个检查的 id / 组 / 步骤语义不得因新增 prereq 组而回退。"""
+    expected = {
+        "pytest-not-slow": "unit",
+        "verify-env-model": "env",
+        "verify-env-plan": "env",
+        "forbidden-apis-scan": "static",
+        "cli-single-replay": "cli",
+        "cli-bimanual": "cli",
+        "plan-stats": "plan",
+        "fault-inject": "fault",
+        "ci-fast": "ci",
+    }
+    by_id = {c.id: c for c in collect_evidence.CHECKS}
+    for check_id, group in expected.items():
+        assert check_id in by_id, f"既有检查 {check_id} 丢失"
+        assert by_id[check_id].group == group, f"{check_id} 的组别被改动"
+    # 新增项只增不改：既有检查的步骤数与期望退出码保持原样
+    assert by_id["fault-inject"].steps[0].expect_exit == 0
+    assert by_id["ci-fast"].steps[0].expect_exit == 0
+    assert len(collect_evidence.ALL_CHECK_IDS) == len(expected) + 2
+
+
+def test_prereq_archive_treats_unmaterialized_archives_as_skip():
+    """归档实体未物化（退出码 2）⇒ SKIP，不得 FAIL（环境未就绪 ≠ 校验失败）。"""
+    archive_step = None
+    for check in collect_evidence.select_checks("prereq-archive"):
+        archive_step = check.steps[-1]
+    assert archive_step is not None
+    assert archive_step.expect_exit == 0
+    assert 2 in archive_step.skip_exit_codes, "归档未物化必须记为 SKIP"
+
+
+def test_prereq_archive_runs_verify_env_upstream_first():
+    """prereq-archive 必须先跑 verify_env --upstream（三方交叉校验，离线可判）。"""
+    check = collect_evidence.select_checks("prereq-archive")[0]
+    first = check.steps[0]
+    assert first.command[-2:] == ("tools/verify_env.py", "--upstream")

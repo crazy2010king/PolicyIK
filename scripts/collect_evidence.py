@@ -369,6 +369,58 @@ def _build_checks() -> List[Check]:
         )
     )
 
+    # ── 组 prereq：S00 硬件前提的**离线可判**部分（M002-S00-T04）──────
+    # 前提不满足 ⇒ 下游（双臂真机 / 物理故障注入 / 急停长稳）应被**结构化**地
+    # 标成「未就绪」，而不是靠人读文档。这里只覆盖**离线**可判的两项：
+    #   * prereq-archive：上游资产链（清单 ↔ lock ↔ 许可 三方一致 + 归档字节校验）；
+    #     归档实体未物化（全新 clone / 断网）⇒ **SKIP**，不是 FAIL；
+    #   * prereq-udp-probe-contract：UDP 双臂可分性探针的离线契约（分类内核）。
+    # 其余前提（P-01 第二台臂 / P-04 网卡 / P-05 围栏 / P-06 标定物 / P-07 物理急停）
+    # **必须现场执行**，状态登记在 docs/environment/s00-prerequisites.md。
+    checks.append(
+        Check(
+            id="prereq-archive",
+            group="prereq",
+            description=(
+                "上游归档链：verify_env --upstream 三方交叉校验 + "
+                "fetch_upstream --verify（归档未物化 ⇒ SKIP 而非 FAIL）"
+            ),
+            steps=(
+                _py("tools/verify_env.py", "--upstream"),
+                Step(
+                    command=(sys.executable, "tools/fetch_upstream.py", "--verify"),
+                    expect_exit=0,
+                    # 退出码 2 = 归档实体未物化（环境未就绪），不是校验失败
+                    skip_exit_codes=(2,),
+                    timeout_s=600.0,
+                ),
+            ),
+        )
+    )
+    checks.append(
+        Check(
+            id="prereq-udp-probe-contract",
+            group="prereq",
+            description=(
+                "UDP 双臂可分性探针的离线契约（三种结论分支 + inconclusive）："
+                "tests/test_udp_dual_arm_probe.py 全绿"
+            ),
+            steps=(
+                Step(
+                    command=(
+                        sys.executable,
+                        "-m",
+                        "pytest",
+                        "-q",
+                        "tests/test_udp_dual_arm_probe.py",
+                    ),
+                    pattern=r"\d+ passed",
+                    timeout_s=600.0,
+                ),
+            ),
+        )
+    )
+
     return checks
 
 

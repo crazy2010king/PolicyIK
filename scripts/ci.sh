@@ -364,6 +364,21 @@ UPSTREAM_TESTS=(
 run_check "tests/upstream" "上游获取与许可门禁回归（零硬件：fetch_upstream / asset_license_gate）" -- \
     "$PYTHON" -m pytest -q "${UPSTREAM_TESTS[@]}"
 
+# 16) **S00 前提离线契约回归（零硬件）**（M002-S00-T04 接入）。
+#     * UDP 双臂可分性探针（scripts/probe_udp_dual_arm.py）的分类内核：
+#       三种结论分支 + inconclusive（零帧 / 未知来源 / 某臂静默）；
+#     * 证据收集器（scripts/collect_evidence.py）的 prereq 组契约：
+#       既有 9 项检查语义不回退 + 归档未物化记 SKIP 而非 FAIL。
+#     现场项（P-01 第二台臂 / P-04 网卡 / P-05 围栏 / P-06 标定物 / P-07 物理急停）
+#     **不在 CI 范围**（需人在场），状态登记在 docs/environment/s00-prerequisites.md。
+PREREQ_TESTS=(
+    tests/test_udp_dual_arm_probe.py
+    tests/test_collect_evidence.py
+    tests/test_s00_prerequisites.py
+)
+run_check "tests/prereq" "S00 前提离线契约回归（零硬件：UDP 可分性探针 / 证据收集器 prereq 组）" -- \
+    "$PYTHON" -m pytest -q "${PREREQ_TESTS[@]}"
+
 
 # --------------------------------------------------------------------------- #
 # medium 档

@@ -692,23 +692,31 @@ def cmd_fetch(args) -> int:
         )
         return EXIT_FAIL
 
-    ok = verify(manifest_path, archive_dir, lock_path, quiet=False)
+    ok = verify(manifest_path, archive_dir, lock_path, quiet=False)["ok"]
     return EXIT_OK if ok else EXIT_FAIL
 
 
-def verify(manifest_path: Path, archive_dir: Path, lock_path: Path, quiet: bool = False) -> bool:
+def verify(manifest_path: Path, archive_dir: Path, lock_path: Path, quiet: bool = False) -> Dict[str, Any]:
+    """按清单重算 sha256 并与 versions.lock 交叉校验。
+
+    返回 ``{"ok": bool, "missing": [...], "problems": [...]}``：
+    ``missing`` 是**归档实体缺失**（环境未就绪）的那部分问题，
+    其余 problems 是**内容不一致**（真失败）——两者必须分开，
+    否则「没物化归档」会被当成「校验失败」。
+    """
     problems: list[str] = []
+    missing: list[str] = []
     if not manifest_path.exists():
         print(
             f"[fetch_upstream][ERROR] 清单缺失：{manifest_path}（先运行 `python3 tools/fetch_upstream.py`）",
             file=sys.stderr,
         )
-        return False
+        return {"ok": False, "missing": [], "problems": ["清单缺失"]}
     manifest = load_yaml(manifest_path)
     assets = manifest.get("assets") or []
     if not assets:
         print("[fetch_upstream][ERROR] 清单里没有任何资产条目", file=sys.stderr)
-        return False
+        return {"ok": False, "missing": [], "problems": ["清单为空"]}
 
     lock = load_yaml(lock_path) if lock_path and Path(lock_path).exists() else {}
     lock_upstream = lock.get("upstream") or {}
@@ -728,9 +736,11 @@ def verify(manifest_path: Path, archive_dir: Path, lock_path: Path, quiet: bool 
             continue
         path = Path(archive_dir) / filename
         if not path.exists():
-            problems.append(
+            message = (
                 f"{name}: 归档缺失 {path}（二进制归档不入 git，需在本机重建）"
             )
+            problems.append(message)
+            missing.append(message)
             continue
         actual = sha256_file(path)
         if actual != expected:
@@ -753,15 +763,32 @@ def verify(manifest_path: Path, archive_dir: Path, lock_path: Path, quiet: bool 
     if problems:
         for p in problems:
             print(f"[fetch_upstream][ERROR] {p}", file=sys.stderr)
-        return False
+        return {"ok": False, "missing": missing, "problems": problems}
     if not quiet:
         print(f"[fetch_upstream] 校验通过：{len(assets)} 个资产")
-    return True
+    return {"ok": True, "missing": [], "problems": []}
 
 
 def cmd_verify(args) -> int:
-    ok = verify(Path(args.manifest), Path(args.archive_dir), Path(args.lock))
-    return EXIT_OK if ok else EXIT_FAIL
+    """``--verify`` 的退出码契约。
+
+    * ``0`` 校验通过；
+    * ``1`` **内容不一致**（sha256 不匹配 / 清单与 lock 不一致）——真失败；
+    * ``2`` **归档实体未物化**（环境未就绪）——不是失败，也不是通过。
+    """
+    report = verify(Path(args.manifest), Path(args.archive_dir), Path(args.lock))
+    if report["ok"]:
+        return EXIT_OK
+    only_missing = report["missing"] and len(report["missing"]) == len(report["problems"])
+    if only_missing:
+        print(
+            "[fetch_upstream][SKIP] 归档未物化（环境未就绪，不是校验失败）：",
+            file=sys.stderr,
+        )
+        for item in report["missing"]:
+            print(f"  - {item}", file=sys.stderr)
+        return EXIT_ENV
+    return EXIT_FAIL
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────
