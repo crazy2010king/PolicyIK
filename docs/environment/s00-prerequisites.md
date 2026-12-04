@@ -103,7 +103,7 @@
 ## 现场检查记录（模板）
 
 现场执行后把下面这段 JSON 写到 `docs/evidence/s00-prereq-record.json`
-（`scripts/collect_evidence.py` 的 `prereq` 组会读取它）：
+（仓库内已带一份**全项 NEEDS-FIELD** 的模板）：
 
 ```json
 {
@@ -123,8 +123,25 @@
 ```
 
 * `status` 只能是 `pass` / `fail` / `NEEDS-FIELD` 三者之一。
-* `evidence` 填机器可读证据路径（运行日志 JSON、截图路径、抓包统计…）。
+* `evidence` 填机器可读证据路径（运行日志 JSON、截图路径、抓包统计…）；
+  **状态为 `pass` 时 `evidence` 不得为空**（空口通过 = 违规）。
 * 记录里**不允许**出现未经现场判定的 `pass`。
+
+### 机器判定（结构化门禁）
+
+```bash
+python3 tools/check_prereq_record.py --json
+```
+
+| 退出码 | 含义 |
+|--------|------|
+| 0 | 全部 `pass` ⇒ 前提就绪 |
+| 1 | 记录**格式违规**（缺项 / 状态非法 / `pass` 无证据）——真失败 |
+| 2 | 记录**缺失**（还没登记）——环境未就绪 |
+| 3 | 存在 `fail` / `NEEDS-FIELD` ⇒ **前提未就绪**，下游 S01–S04 不得开工 |
+
+该工具已被 `scripts/collect_evidence.py` 的 `prereq-field-record` 检查接入
+（退出码 2 / 3 记为 **SKIP**，不是 FAIL、也不是 PASS）。
 
 ---
 

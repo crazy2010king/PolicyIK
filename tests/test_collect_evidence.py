@@ -340,11 +340,15 @@ def test_module_has_no_syntax_error_and_is_executable():
 
 
 # ── prereq 组（M002-S00-T04）─────────────────────────────────────────────
-def test_prereq_group_exists_with_two_offline_checks():
-    """S00 前提组必须存在，且只含**离线可判**的两项检查。"""
+def test_prereq_group_exists_with_offline_checks():
+    """S00 前提组必须存在，且只含**离线可判**的三项检查。"""
     prereq = collect_evidence.select_checks("prereq")
     ids = {c.id for c in prereq}
-    assert ids == {"prereq-archive", "prereq-udp-probe-contract"}
+    assert ids == {
+        "prereq-archive",
+        "prereq-udp-probe-contract",
+        "prereq-field-record",
+    }
     assert all(c.group == "prereq" for c in prereq)
 
 
@@ -368,7 +372,8 @@ def test_prereq_checks_do_not_change_existing_check_semantics():
     # 新增项只增不改：既有检查的步骤数与期望退出码保持原样
     assert by_id["fault-inject"].steps[0].expect_exit == 0
     assert by_id["ci-fast"].steps[0].expect_exit == 0
-    assert len(collect_evidence.ALL_CHECK_IDS) == len(expected) + 2
+    # prereq 组共 3 项：归档链 / UDP 探针契约 / 现场登记记录门禁
+    assert len(collect_evidence.ALL_CHECK_IDS) == len(expected) + 3
 
 
 def test_prereq_archive_treats_unmaterialized_archives_as_skip():

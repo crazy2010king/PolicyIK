@@ -1,0 +1,50 @@
+{
+  "recorded_at": "",
+  "operator": "",
+  "site": "",
+  "note": "现场前提登记记录（M002-S00 / P-01…P-07）。状态取值只能是 pass / fail / NEEDS-FIELD；未现场判定的项一律 NEEDS-FIELD。status=pass 必须填 evidence（机器可读证据路径）。由 tools/check_prereq_record.py 校验。",
+  "items": [
+    {
+      "id": "P-01",
+      "status": "NEEDS-FIELD",
+      "evidence": "",
+      "note": "第二台 RM75-B 接入并改 IP（第二个 devices/*.yaml）；判据：该臂 L0（TCP + 网页）通过"
+    },
+    {
+      "id": "P-02",
+      "status": "NEEDS-FIELD",
+      "evidence": "",
+      "note": "离线归档可重建（离线判定已通过：fetch_upstream 退出码 0；此处登记现场复核）"
+    },
+    {
+      "id": "P-03",
+      "status": "NEEDS-FIELD",
+      "evidence": "",
+      "note": "UDP 双臂帧可分性：scripts/probe_udp_dual_arm.py 现场结论（separable_by_port / requires_process_per_arm）"
+    },
+    {
+      "id": "P-04",
+      "status": "NEEDS-FIELD",
+      "evidence": "",
+      "note": "远程工作站网卡稳定：enx98fc84e3177a 无 NO-CARRIER + 连续观测窗口可达机械臂"
+    },
+    {
+      "id": "P-05",
+      "status": "NEEDS-FIELD",
+      "evidence": "",
+      "note": "围栏参数现场标定：calibration/dual_arm.yaml 回写实测值且 measured: true"
+    },
+    {
+      "id": "P-06",
+      "status": "NEEDS-FIELD",
+      "evidence": "",
+      "note": "夹爪标定物在场：测力计 0–50 N / 分度 ≤ 0.1 N + 标定工装"
+    },
+    {
+      "id": "P-07",
+      "status": "NEEDS-FIELD",
+      "evidence": "",
+      "note": "物理急停在手（软件急停无效）"
+    }
+  ]
+}

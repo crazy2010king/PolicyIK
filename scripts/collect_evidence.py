@@ -420,6 +420,25 @@ def _build_checks() -> List[Check]:
             ),
         )
     )
+    checks.append(
+        Check(
+            id="prereq-field-record",
+            group="prereq",
+            description=(
+                "现场前提登记记录（P-01…P-07）：未登记 / 有未验证项 ⇒ SKIP（未就绪），"
+                "格式违规 ⇒ FAIL，全部 pass ⇒ PASS"
+            ),
+            steps=(
+                Step(
+                    command=(sys.executable, "tools/check_prereq_record.py", "--json"),
+                    expect_exit=0,
+                    # 2 = 记录缺失（环境未就绪）；3 = 存在未验证项（前提未就绪）
+                    skip_exit_codes=(2, 3),
+                    timeout_s=300.0,
+                ),
+            ),
+        )
+    )
 
     return checks
 

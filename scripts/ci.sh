@@ -375,6 +375,7 @@ PREREQ_TESTS=(
     tests/test_udp_dual_arm_probe.py
     tests/test_collect_evidence.py
     tests/test_s00_prerequisites.py
+    tests/test_check_prereq_record.py
 )
 run_check "tests/prereq" "S00 前提离线契约回归（零硬件：UDP 可分性探针 / 证据收集器 prereq 组）" -- \
     "$PYTHON" -m pytest -q "${PREREQ_TESTS[@]}"

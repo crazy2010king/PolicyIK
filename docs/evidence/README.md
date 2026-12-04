@@ -35,6 +35,7 @@
 | 16 | `rm75-b-evidence-summary-2026-11-20.json` | 汇总口径 | `{"L8": {"exec_exit_code": 0, "tcp_tracking_error_mm": 2.6619684756546693}}` | — |
 | 17 | `rm75-b-soak-8h-failed-2026-11-20.json` | **失败记录**（8 h 长稳未达标） | 8 h × 100 Hz：ticks/commands_sent 均 2 880 000，但抖动直方图 `dropped=879 999`、P99.9 **9.9276 ms**（阈值 0.5）、max 35 833 ms ⇒ `status=failed`（SDK 发送阻塞，与提交 `4cfab73` 的超时保护同根因）；`forbidden_call_count=0`。**只能作失败证据与缺陷溯源，不得当作达标证据** | `python3 scripts/long_run.py --duration-s 28800 --hz 100 --json` |
 | 18 | `s00-udp-separability.md` | M002-S00 前提 **P-03**（双臂 UDP 帧归属可分性） | 探针 `scripts/probe_udp_dual_arm.py` 的判据与结论口径（`separable_by_port` / `requires_process_per_arm` / `inconclusive`）；**当前状态 NEEDS-FIELD（现场未执行）**，离线分类内核三分支已由单测覆盖 | `python3 -m pytest -q tests/test_udp_dual_arm_probe.py` |
+| 19 | `s00-prereq-record.json` | M002-S00 前提 **P-01…P-07**（现场登记记录） | 现场前提登记记录模板（**全项 NEEDS-FIELD**，不得预填 `pass`）；由 `tools/check_prereq_record.py` 做结构化门禁（0 = 就绪 / 1 = 格式违规 / 2 = 未登记 / 3 = 有未验证项） | `python3 tools/check_prereq_record.py --json` |
 
 机器可读产物（与 `S02-rerun.md` 配套）：`s02-rerun.json`
 （`schema_version=1`，`generator=scripts/collect_evidence.py`，逐项命令 / 退出码 / 耗时 / 摘要）。
