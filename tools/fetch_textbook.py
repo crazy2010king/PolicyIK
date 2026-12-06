@@ -116,6 +116,8 @@ class Block:
     image: Optional[str] = None
     caption: str = ""
     url: str = ""
+    #: 该块**不翻译**（代码 / 公式 / 参考文献条目 / 视频链接）。
+    protected: bool = False
 
 
 @dataclass
@@ -142,7 +144,7 @@ def fetch_index() -> Tuple[str, List[Tuple[str, str]]]:
         label = anchor.get_text(" ", strip=True)
         if not href.endswith(".html") or not label:
             continue
-        if href in ("index.html", "misc.html") or href in seen:
+        if href == "index.html" or href in seen:
             continue
         if not label.lower().startswith(("chapter", "appendix")):
             continue
@@ -245,7 +247,13 @@ def parse_page(html: str, url: str) -> Page:
     for tag in soup.find_all(list(INLINE_SKIP)):
         tag.decompose()
 
-    title_el = soup.find("h1")
+    # 章名优先取 <chapter> 内的第一个 h1（页眉的 h1 是书名，不是章名）
+    chapter_el = soup.find("chapter")
+    title_el = None
+    if chapter_el is not None:
+        title_el = chapter_el.find("h1")
+    if title_el is None:
+        title_el = soup.find("h1")
     title = title_el.get_text(" ", strip=True) if title_el else url
 
     roots: List[Any] = []
@@ -260,6 +268,37 @@ def parse_page(html: str, url: str) -> Page:
         roots = [body]
 
     page = Page(url=url, title=title)
+    for root in roots:
+        before = len(page.blocks)
+        _emit_blocks(root, page, parent_tag=root.name, url=url)
+        if root is refs:
+            # 参考文献条目：书目信息不翻译（保留原文更利于检索）
+            for block in page.blocks[before:]:
+                block.protected = True
+    page.chars = sum(len(b.text) + sum(len(i) for i in b.items) for b in page.blocks)
+    return page
+
+
+def parse_front_matter(html: str, url: str) -> Page:
+    """首页的**前言部分**（课程说明 + PDF 说明 + Preface 正文）。
+
+    首页同时承载「目录」与「前言」；目录部分不重复渲染（PDF 自带三级目录），
+    但前言必须保留 ⇒ 单独抽成一个 Page，放在所有章节之前。
+    """
+    bs4 = _require("bs4", "beautifulsoup4")
+    soup = bs4.BeautifulSoup(html, "lxml")
+    roots: List[Any] = []
+    body = soup.body or soup
+    for child in body.find_all(recursive=False):
+        name = (getattr(child, "name", "") or "").lower()
+        cid = child.get("id") or ""
+        if name == "p" and not roots:
+            roots.append(child)          # 课程说明（Note: ... working notes）
+        elif cid == "pdf":
+            roots.append(child)          # PDF 版本说明
+        elif cid == "preface":
+            roots.append(child)          # 前言正文
+    page = Page(url=url, title="Preface（前言）")
     for root in roots:
         _emit_blocks(root, page, parent_tag=root.name, url=url)
     page.chars = sum(len(b.text) + sum(len(i) for i in b.items) for b in page.blocks)
@@ -335,6 +374,14 @@ def _emit_blocks(node, page: Page, parent_tag: str, url: str) -> None:
         if name == "figure":
             caption_el = child.find("figcaption")
             caption = _inline_text(caption_el) if caption_el else ""
+            if not caption:
+                # 有些图注放在 <p> 里（站点生成器的写法）⇒ 不能只认 figcaption
+                extra = [
+                    _inline_text(node)
+                    for node in child.find_all("p")
+                    if not node.find("a") or not node.find("iframe")
+                ]
+                caption = " ".join(part for part in extra if part).strip()
             iframe = child.find("iframe")
             if iframe is not None and iframe.get("src"):
                 page.blocks.append(
@@ -438,7 +485,13 @@ def _cjk_cover_png(lines: Sequence[str], out_png: Path) -> Optional[Path]:
 
 
 def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
-              base_url: str) -> Dict[str, Any]:
+              base_url: str, cjk_font: Optional[str] = None,
+              toc_title: str = "Table of Contents",
+              cover_title: str = "Robotic Manipulation",
+              cover_subtitle: str = "Perception, Planning, and Control",
+              cover_author: str = "Russ Tedrake",
+              footer_text: str = "Robotic Manipulation — local complete PDF",
+              cover_meta: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """把块序列渲染成 PDF（reportlab Platypus）。"""
     rl_platypus = _require("reportlab.platypus", "reportlab")
     rl_styles = _require("reportlab.lib.styles", "reportlab")
@@ -463,10 +516,13 @@ def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
     )
 
     styles = rl_styles.getSampleStyleSheet()
+    # 中文字体（可嵌入的 TrueType）⇒ 正文/标题改用它；缺省仍是西文衬线体
+    serif = cjk_font or "Times-Roman"
+    sans_bold = cjk_font or "Helvetica-Bold"
     body = ParagraphStyle(
         "BodyCJK",
         parent=styles["BodyText"],
-        fontName="Times-Roman",
+        fontName=serif,
         fontSize=10,
         leading=14,
         spaceAfter=6,
@@ -487,7 +543,7 @@ def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
     caption = ParagraphStyle(
         "Caption",
         parent=styles["BodyText"],
-        fontName="Times-Italic",
+        fontName=serif,
         fontSize=8.5,
         leading=11,
         textColor=colors.HexColor("#444444"),
@@ -497,7 +553,7 @@ def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
     h0 = ParagraphStyle(
         "H0",
         parent=styles["Heading1"],
-        fontName="Helvetica-Bold",
+        fontName=sans_bold,
         fontSize=19,
         leading=23,
         spaceBefore=16,
@@ -506,7 +562,7 @@ def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
     h1 = ParagraphStyle(
         "H1",
         parent=styles["Heading2"],
-        fontName="Helvetica-Bold",
+        fontName=sans_bold,
         fontSize=14,
         leading=18,
         spaceBefore=12,
@@ -515,7 +571,7 @@ def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
     h2 = ParagraphStyle(
         "H2",
         parent=styles["Heading3"],
-        fontName="Helvetica-Bold",
+        fontName=sans_bold,
         fontSize=11.5,
         leading=15,
         spaceBefore=9,
@@ -532,7 +588,7 @@ def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
         "Quote",
         parent=body,
         leftIndent=16,
-        fontName="Times-Italic",
+        fontName=serif,
         textColor=colors.HexColor("#333333"),
     )
     math = ParagraphStyle(
@@ -587,19 +643,22 @@ def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
 
     # 封面
     story.append(Spacer(1, 60 * mm))
-    story.append(Paragraph("Robotic Manipulation", ParagraphStyle(
+    story.append(Paragraph(esc(cover_title), ParagraphStyle(
         "Cover", parent=h0, fontSize=28, leading=34, alignment=1)))
-    story.append(Paragraph("Perception, Planning, and Control", ParagraphStyle(
+    story.append(Paragraph(esc(cover_subtitle), ParagraphStyle(
         "Cover2", parent=body, fontSize=14, leading=20, alignment=1)))
     story.append(Spacer(1, 10 * mm))
-    story.append(Paragraph("Russ Tedrake", ParagraphStyle(
+    story.append(Paragraph(esc(cover_author), ParagraphStyle(
         "Cover3", parent=body, fontSize=12, alignment=1)))
     story.append(Spacer(1, 6 * mm))
-    story.append(Paragraph(
-        f"Source: {base_url}<br/>"
-        f"Fetched: {time.strftime('%Y-%m-%d %H:%M:%S %z')}<br/>"
-        "Built by <font face='Courier' size='8.5'>tools/fetch_textbook.py</font><br/>"
+    meta_lines = list(cover_meta) if cover_meta else [
+        f"Source: {base_url}",
+        f"Fetched: {time.strftime('%Y-%m-%d %H:%M:%S %z')}",
+        "Built by tools/fetch_textbook.py",
         "Math is preserved as LaTeX source (not typeset); videos are kept as links.",
+    ]
+    story.append(Paragraph(
+        "<br/>".join(esc(line) for line in meta_lines),
         ParagraphStyle("Cover4", parent=body, fontSize=9, alignment=1, textColor=colors.HexColor("#555555")),
     ))
     cjk_png = _cjk_cover_png(
@@ -626,13 +685,14 @@ def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
 
     toc = TableOfContents()
     toc.levelStyles = [
-        ParagraphStyle("TOC0", fontName="Helvetica-Bold", fontSize=11, leading=16, leftIndent=0,
+        ParagraphStyle("TOC0", fontName=sans_bold, fontSize=11, leading=16, leftIndent=0,
                        firstLineIndent=0, spaceBefore=4),
-        ParagraphStyle("TOC1", fontName="Times-Roman", fontSize=9.5, leading=13, leftIndent=12),
-        ParagraphStyle("TOC2", fontName="Times-Roman", fontSize=9, leading=12, leftIndent=24,
+        ParagraphStyle("TOC1", fontName=serif, fontSize=9.5, leading=13, leftIndent=12),
+        ParagraphStyle("TOC2", fontName=serif, fontSize=9, leading=12, leftIndent=24,
                        textColor=colors.HexColor("#333333")),
     ]
-    story.append(Paragraph("Table of Contents", h0))
+    toc_title_style = ParagraphStyle("TOCTitle", parent=h0)
+    story.append(Paragraph(esc(toc_title), toc_title_style))
     story.append(toc)
     story.append(PageBreak())
 
@@ -642,9 +702,11 @@ def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
         for block in page.blocks:
             kind = block.kind
             if kind == "heading":
+                if not block.text.strip():
+                    continue
                 level = max(0, min(2, block.level))
                 style = {0: h0, 1: h1, 2: h2}[level]
-                story.append(Paragraph(esc(block.text), style))
+                story.append(to_para(block.text, style))
                 toc_entries.append((level, block.text, 0))
                 continue
             if kind == "para":
@@ -652,13 +714,13 @@ def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
                 continue
             if kind == "list":
                 for entry in block.items:
-                    story.append(Paragraph(esc("• " + entry), item))
+                    story.append(to_para("• " + entry, item))
                 continue
             if kind == "code":
                 story.append(Preformatted(block.text, code))
                 continue
             if kind == "quote":
-                story.append(Paragraph(esc(block.text), quote))
+                story.append(to_para(block.text, quote))
                 continue
             if kind == "math":
                 story.append(Preformatted(block.text, math))
@@ -669,7 +731,7 @@ def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
                     caption))
                 continue
             if kind == "table":
-                rows = [[Paragraph(esc(cell), body) for cell in row] for row in block.rows]
+                rows = [[to_para(cell, body) for cell in row] for row in block.rows]
                 if not rows:
                     continue
                 ncols = max(len(r) for r in rows)
@@ -704,10 +766,10 @@ def build_pdf(pages: Sequence[Page], assets: Dict[str, Path], out_pdf: Path,
                     stats["raster_embedded"] += 1
                 story.append(flowable)
                 if block.caption:
-                    story.append(Paragraph(esc(block.caption), caption))
+                    story.append(to_para(block.caption, caption))
                 continue
 
-    doc = _build_doc(rl_platypus, toc_entries, out_pdf, A4, mm)
+    doc = _build_doc(rl_platypus, toc_entries, out_pdf, A4, mm, footer_text, cjk_font)
     doc.multiBuild(story)
     return {"toc_entries": len(toc_entries), "stats": stats}
 
@@ -750,7 +812,9 @@ def _image_flowable(path: Path):
         return None
 
 
-def _build_doc(rl_platypus, toc_entries, out_pdf: Path, page_size, mm):
+def _build_doc(rl_platypus, toc_entries, out_pdf: Path, page_size, mm,
+               footer_text: str = "Robotic Manipulation — local complete PDF",
+               cjk_font: Optional[str] = None):
     """构造带目录通知与页脚页码的文档模板。"""
     from reportlab.lib import colors
     from reportlab.platypus import Frame, PageTemplate, BaseDocTemplate
@@ -785,9 +849,9 @@ def _build_doc(rl_platypus, toc_entries, out_pdf: Path, page_size, mm):
 
     def footer(canvas, document):
         canvas.saveState()
-        canvas.setFont("Helvetica", 7.5)
+        canvas.setFont(cjk_font or "Helvetica", 7.5)
         canvas.setFillColor(colors.HexColor("#666666"))
-        canvas.drawString(20 * mm, 10 * mm, "Robotic Manipulation — local complete PDF")
+        canvas.drawString(20 * mm, 10 * mm, footer_text)
         canvas.drawRightString(page_size[0] - 18 * mm, 10 * mm, f"{document.page}")
         canvas.restoreState()
 
@@ -824,7 +888,13 @@ def verify(pdf_path: Path, pages: Sequence[Page], assets: Dict[str, Path]) -> Di
         for block in page.blocks:
             if block.kind == "heading":
                 headings.append(block.text)
-    missing = [h for h in headings if re.sub(r"\s+", " ", h) not in flat]
+
+    def _norm(text: str) -> str:
+        # 公式片段在 PDF 里以等宽样式呈现（$ 定界符被去掉）⇒ 比对时统一去掉 $
+        return re.sub(r"\s+", " ", text.replace("$", "")).strip()
+
+    flat_norm = _norm(flat)
+    missing = [h for h in headings if _norm(h) not in flat_norm]
 
     html_chars = sum(page.chars for page in pages)
     code_blocks = sum(1 for page in pages for b in page.blocks if b.kind == "code")
@@ -979,6 +1049,10 @@ def main(argv=None) -> int:
         print(f"[textbook] 目录条目 {len(toc)} 条，开始逐页抓取")
         pages: List[Page] = []
         all_images: List[str] = []
+        front = parse_front_matter(index_html, BASE_URL)
+        if front.blocks:
+            pages.append(front)
+            print(f"[textbook] 前言页：{front.chars} 字符")
         for label, url in toc:
             try:
                 html = fetch_page(url)
