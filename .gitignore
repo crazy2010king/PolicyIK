@@ -20,8 +20,16 @@ third_party/MANIFEST.partial.yaml
 
 # ── 教材本地副本（M002-S00 / 学习用）────────────────────────────────
 # 《Robotic Manipulation》讲义 © Russ Tedrake 2020–2026，页面**未声明明确的
-# 再分发许可** ⇒ 只落本地不入 git（复现配方 = tools/fetch_textbook.py）。
-third_party/textbooks/
+# 再分发许可** ⇒ 默认只落本地不入 git（复现配方 = tools/fetch_textbook.py）。
+# 2026-12-06 起按仓库主人要求**入库**中英文两版 PDF（附出处与引用格式），
+# 其余中间产物（html/ 镜像、assets/ 图片、翻译缓存）仍不入库。
+third_party/textbooks/*
+!third_party/textbooks/manipulation/
+third_party/textbooks/manipulation/*
+!third_party/textbooks/manipulation/Robotic_Manipulation_完整版_*.pdf
+!third_party/textbooks/manipulation/Robotic_Manipulation_中文全文_*.pdf
+!third_party/textbooks/manipulation/README*.md
+!third_party/textbooks/manipulation/MANIFEST*.json
 # 官方 STL 网格不入 git（改造后的模型由 S01 自产后入库）
 models/**/meshes/
 

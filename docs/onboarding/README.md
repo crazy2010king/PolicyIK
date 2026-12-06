@@ -11,7 +11,9 @@
 ## 配套教材（本地副本，不入 git）
 
 《Robotic Manipulation: Perception, Planning, and Control》（Russ Tedrake，
-<https://manipulation.csail.mit.edu/>）已**完整抓取到本地**并重建为 PDF：
+<https://manipulation.csail.mit.edu/>）已**完整抓取到本地**并重建为 PDF，
+并按仓库主人要求**入库**（两版 PDF + 清单 + README；中间产物 html/ 镜像、assets/ 图片、
+翻译缓存仍不入库）：
 
 ```bash
 pip install beautifulsoup4 reportlab svglib pypdf pillow
@@ -19,8 +21,11 @@ python3 tools/fetch_textbook.py --official-pdf     # 抓取 + 生成 PDF + 完�
 python3 tools/fetch_textbook.py --verify-only       # 只复核
 ```
 
-产出目录 `third_party/textbooks/manipulation/`（**已 gitignore**：讲义版权 © Russ Tedrake
-2020–2026，页面未声明明确的再分发许可 ⇒ 仅本地学习使用）：
+产出目录 `third_party/textbooks/manipulation/`：
+
+> **版权提醒**：原书 © Russ Tedrake 2020–2026，页面**未声明明确的再分发许可**
+> （只给出引用格式与批注说明）⇒ 两版 PDF 入库仅供本项目内部学习使用；
+> 对外再分发前请先向作者确认许可。引用格式（原文）：
 
 | 文件 | 说明 |
 |------|------|

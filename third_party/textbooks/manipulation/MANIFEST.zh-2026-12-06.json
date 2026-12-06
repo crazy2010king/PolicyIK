@@ -1,0 +1,29 @@
+{
+  "generated_at": "2026-12-06T19:43:47+0800",
+  "source": "https://manipulation.csail.mit.edu/",
+  "pdf": "Robotic_Manipulation_中文全文_2026-12-06.pdf",
+  "pdf_bytes": 17575133,
+  "model": "minimax-cn/MiniMax-M3.1-Flash",
+  "verification": {
+    "pdf_pages": 205,
+    "pdf_bytes": 17575133,
+    "pdf_text_chars": 309932,
+    "html_text_chars": 520949,
+    "text_char_ratio": 0.5949,
+    "headings_total": 389,
+    "headings_missing": [],
+    "code_blocks_total": 7,
+    "tables_total": 0,
+    "images_referenced": 112,
+    "images_downloaded": 110,
+    "images_embedded_in_pdf": 84,
+    "ok": true,
+    "units_total": 1911,
+    "units_translated": 1911,
+    "units_missing": 0,
+    "units_applied": 1894,
+    "model": "minimax-cn/MiniMax-M3.1-Flash",
+    "font": "NotoSC",
+    "missing_examples": []
+  }
+}
